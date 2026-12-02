@@ -9,29 +9,32 @@ from __future__ import annotations
 from .config import CONFIG
 from . import slack_listener as sl
 
+LOOKBACK_DAYS = 7
+
 
 def run_catchup(client) -> int:
     channel = CONFIG["slack"].get("channel_id")
     if not channel:
         return 0
     last_ts = sl.load_state().get("last_ts", "0")
+    # Look back past the cursor: a live message can move it past an older one
+    # that was missed while the network was down. The marker reaction dedups.
+    oldest = str(max(0.0, float(last_ts) - LOOKBACK_DAYS * 86400))
 
     processed = 0
     cursor = None
     pending: list[dict] = []
-    # Page through everything newer than last_ts.
     while True:
         resp = client.conversations_history(
-            channel=channel, oldest=last_ts, limit=200, cursor=cursor
+            channel=channel, oldest=oldest, limit=200, cursor=cursor
         )
         pending.extend(resp.get("messages", []))
         cursor = (resp.get("response_metadata") or {}).get("next_cursor")
         if not cursor:
             break
 
-    # Oldest first, skip the boundary message we already handled.
     for msg in sorted(pending, key=lambda m: float(m.get("ts", "0"))):
-        if msg.get("ts", "0") == last_ts:
+        if msg.get("bot_id"):
             continue
         # Reaction marker means we already processed it.
         if any(r.get("name") == sl.MARKER for r in (msg.get("reactions") or [])):
