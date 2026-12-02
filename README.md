@@ -203,7 +203,6 @@ into the few steps that need judgment, everything else is deterministic plumbing
 | `spotify_upload.py` | Playwright upload, Claude-in-Chrome fallback | (fallback only) |
 | `slack_post.py` | Every Slack reply, file upload | — |
 | `setup.py` / `service.py` / `supervise.py` | Setup wizard; background service per OS | — |
-| `drive.py` | Legacy Google Drive staging for NotebookLM (off by default) | — |
 | `build_index.py` | Full manual re-embed of the vault | — |
 | `config.py` | Loads `config.yaml` + `.env`; finds the Claude CLI | — |
 
@@ -213,7 +212,7 @@ skill is in `.claude/skills/setup-pipeline/`.
 ### Command line
 
 ```bash
-uv sync --extra podcast                      # install (add --extra drive for legacy Drive staging)
+uv sync --extra podcast                      # install
 uv run python -m src.setup                   # setup wizard (re-runnable)
 uv run python -m src.service install|uninstall|status
 uv run python -m src.slack_listener          # run in the foreground instead

@@ -29,8 +29,6 @@ forever.
   not propose the Anthropic API for this (see user preference memory).
 - **Secrets in `.env`, paths in `config.yaml` (both gitignored).** No tokens or
   absolute user paths hardcoded in `src/`.
-- **NotebookLM has no API.** Only stage a PDF to Drive + post a link when the user
-  opts in by dropping the actual PDF.
 - **Podcasts are on demand only.** Replying `podcast [short|long|N min]
   [critique|debate] [focus]` in a paper's Slack thread runs `src/podcast.py` as a
   separate process: `paper-podcast` skill via headless `claude -p` (Sonnet, 3 calls:
@@ -100,8 +98,7 @@ forever.
    bullets → `%% node %%` block.
 7. `note_render.py`: assemble + write `@<citekey>.md`.
 8. `slack_post.py`: reply card — title, authors, DOI link, code link, related
-   links, node preview, note path; optional NotebookLM staging link if a PDF was
-   dropped.
+   links, node preview, note path.
 
 `build_index.py` maintains the vault embedding index incrementally.
 
@@ -202,8 +199,8 @@ state.json      last-processed Slack ts (gitignored)
 **In daily use** on the author's Mac (papers, posters, on-demand podcasts with
 Spotify upload). 2026-11-28: made cross-platform with a setup wizard, a "set me
 up" skill, one service per OS and CI on macOS/Linux/Windows; Linux/Windows have
-CI coverage but no real-machine run yet. Pending: remove the legacy Drive/
-NotebookLM staging once the Spotify publish fix is confirmed.
+CI coverage but no real-machine run yet. 2026-12-02: legacy Drive/NotebookLM staging
+removed (Spotify publishing confirmed).
 
 ## Conventions
 

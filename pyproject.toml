@@ -16,11 +16,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-drive = [
-    "google-api-python-client>=2.0",
-    "google-auth-httplib2>=0.2",
-    "google-auth-oauthlib>=1.2",
-]
 podcast = [
     "mlx-audio>=0.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "kokoro>=0.9; sys_platform != 'darwin' or platform_machine != 'arm64'",

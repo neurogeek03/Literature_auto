@@ -19,7 +19,7 @@ from pathlib import Path
 
 import requests
 
-from . import drive, metadata, podcast, slack_post
+from . import metadata, podcast, slack_post
 from .config import CONFIG, resolve_path
 from .process_paper import process_pdf
 from .process_poster import process_image
@@ -113,27 +113,6 @@ def _react(client, channel: str, ts: str) -> None:
         client.reactions_add(channel=channel, timestamp=ts, name=MARKER)
     except Exception:
         pass
-
-
-def _structured_filename(result) -> str:
-    """<Author>_<Year>_<Keyword1>_<Keyword2>.pdf from metadata + node topics
-    (both already resolved by the time staging runs, after process_pdf())."""
-    import re
-
-    parts = [result.meta.citekey] + list(result.topics[:2])
-    name = re.sub(r"[^A-Za-z0-9_-]+", "_", "_".join(parts)).strip("_")
-    return f"{name}.pdf"
-
-
-def _stage_notebooklm(pdf_path: Path, result) -> str | None:
-    if not (CONFIG.get("drive") or {}).get("enabled"):
-        return None
-    try:
-        drive.stage_pdf(pdf_path, filename=_structured_filename(result))
-        return slack_post.NOTEBOOKLM_URL
-    except Exception:
-        logging.exception("NotebookLM Drive staging failed for %s", pdf_path)
-        return "STAGING_FAILED"
 
 
 # ----- the shared handler -----
@@ -303,8 +282,7 @@ def _run_and_reply(
     doi: str = "", prompt_text: str = "", arxiv_id: str = "",
 ) -> None:
     result = process_pdf(pdf, doi=doi, prompt_text=prompt_text, arxiv_id=arxiv_id)
-    nb = _stage_notebooklm(pdf, result) if result.status == "ok" else None
-    slack_post.post_result(client, channel, result, thread_ts=ts, notebooklm_link=nb)
+    slack_post.post_result(client, channel, result, thread_ts=ts)
 
 
 def _run_and_reply_poster(client, channel: str, ts: str, image: Path, prompt_text: str = "") -> None:
