@@ -205,7 +205,11 @@ def _pick_note(notes: list[Path], text: str) -> tuple[Path | None, str]:
     """Choose one paper from the word after 'podcast': a card number ('2', '#2')
     or an author/citekey ('Gordon', 'Gordon_2021'). Returns (note, text without
     that word). One paper in the thread: it's the pick."""
-    m = re.match(r"\s*podcast\b[\s:,-]*(\S*)(.*)", text, re.IGNORECASE | re.DOTALL)
+    # also "podcast for Gordon", "podcast on paper 2"
+    m = re.match(
+        r"\s*podcast\b[\s:,-]*(?:(?:for|on|about|of)\s+)?(?:(?:the\s+)?paper\s+)?([^\s,.;:!?]*)(.*)",
+        text, re.IGNORECASE | re.DOTALL,
+    )
     word, rest = (m.group(1), m.group(2)) if m else ("", "")
     num = re.fullmatch(r"#?(\d+)", word)
     if num and not re.match(r"\s*(min|mins|minutes)\b", rest, re.IGNORECASE):
@@ -221,6 +225,7 @@ def _pick_note(notes: list[Path], text: str) -> tuple[Path | None, str]:
 
 
 def _handle_podcast(client, channel: str, thread_ts: str, ts: str, text: str) -> None:
+    text = podcast.normalize(text) or text  # "Can you make a podcast?" -> "podcast"
     if not (CONFIG.get("podcast") or {}).get("enabled", True):
         slack_post.send(
             client, channel,
