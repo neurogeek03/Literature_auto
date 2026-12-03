@@ -22,12 +22,38 @@ FORMATS = ("deep_dive", "critique", "debate")
 
 # ----- Slack command: "podcast [short|long|N min] [critique|debate] [focus...]" -----
 
-def parse_command(text: str) -> dict | None:
-    """None if the message isn't a podcast request."""
-    m = re.match(r"\s*podcast\b[\s:,-]*(.*)", text, re.IGNORECASE | re.DOTALL)
+_ASK = re.compile(
+    r"^\W*(?:(?:hey|hi|ok|okay|so|please|pls|could|can|would|will|you|u|i|i'd|i'll|we|"
+    r"to|go|ahead|and|just|really|d|ll)\W+)*"
+    r"(?:make|generate|create|produce|record|do|give|get|start|run|want|need|love|like)\b"
+    # only filler/option words between the verb and "podcast" ("do you think a podcast" is no ask)
+    r"((?:\W+(?:me|us|a|an|the|another|new|quick|brief|full|deep|dive|short|long|critique|debate|"
+    r"\d+\s*(?:min|mins|minutes)))*)\W+podcast\b",
+    re.IGNORECASE | re.DOTALL,
+)
+_OPTION_WORDS = re.compile(r"\b(short|long|critique|debate|\d+\s*(?:min|mins|minutes))\b", re.IGNORECASE)
+
+
+def normalize(text: str) -> str | None:
+    """Rewrite a spoken-style ask ("Can you generate a short podcast about X?")
+    to the command form ("podcast short about X"). None if it isn't an ask, so
+    replies that just mention podcasts are ignored."""
+    if re.match(r"\s*podcast\b", text, re.IGNORECASE):
+        return text.strip()
+    m = _ASK.match(text)
     if not m:
         return None
-    rest = m.group(1).strip()
+    opts = " ".join(_OPTION_WORDS.findall(m.group(1)))  # "a short" -> "short"
+    rest = text[m.end():].lstrip(" ?!.,:-")
+    return " ".join(w for w in ("podcast", opts, rest) if w)
+
+
+def parse_command(text: str) -> dict | None:
+    """None if the message isn't a podcast request."""
+    text = normalize(text)
+    if text is None:
+        return None
+    rest = re.match(r"\s*podcast\b[\s:,-]*(.*)", text, re.IGNORECASE | re.DOTALL).group(1).strip()
     opts = {"minutes": int((CONFIG.get("podcast") or {}).get("minutes", 25)), "format": "deep_dive", "focus": ""}
     while rest:
         word = rest.split()[0].lower().strip(",.")

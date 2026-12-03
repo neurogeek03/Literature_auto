@@ -5,8 +5,6 @@ from __future__ import annotations
 from .process_paper import Result
 from .process_poster import PosterProcResult
 
-NOTEBOOKLM_URL = "https://notebooklm.google.com/"
-
 
 def _obsidian_uri(note_path: str) -> str:
     # Clickable open-in-Obsidian link (works on the Mac).
@@ -15,7 +13,7 @@ def _obsidian_uri(note_path: str) -> str:
     return f"obsidian://open?path={quote(note_path)}"
 
 
-def format_result(result: Result, notebooklm_link: str | None = None) -> str:
+def format_result(result: Result) -> str:
     if result.status != "ok":
         # Insufficient / error: the message is already human-facing.
         return result.message
@@ -41,10 +39,6 @@ def format_result(result: Result, notebooklm_link: str | None = None) -> str:
     if result.node_error:
         lines.append(f"_(node skipped: {result.node_error})_")
     lines.append(f"Note: <{_obsidian_uri(result.note_path)}|open in Obsidian>")
-    if notebooklm_link == "STAGING_FAILED":
-        lines.append("_(NotebookLM staging failed — check .cache/listener.err.log)_")
-    elif notebooklm_link:
-        lines.append(f"Podcast: <{notebooklm_link}|stage in NotebookLM>")
     return "\n".join(lines)
 
 
@@ -91,6 +85,5 @@ def post_result(
     channel: str,
     result: Result,
     thread_ts: str | None = None,
-    notebooklm_link: str | None = None,
 ) -> None:
-    send(client, channel, format_result(result, notebooklm_link), thread_ts=thread_ts)
+    send(client, channel, format_result(result), thread_ts=thread_ts)

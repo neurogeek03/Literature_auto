@@ -64,36 +64,57 @@ def _playwright_upload(mp3: Path, title: str, description: str) -> str:
     def clear_cookie_banner() -> None:
         page.evaluate("document.getElementById('onetrust-consent-sdk')?.remove()")
 
+    def status() -> str:
+        """'published', 'draft' or '' (not listed) for this title's row."""
+        open_page(f"{show}/episodes")
+        row = page.get_by_role("row").filter(has_text=key)
+        if not row.count():
+            return ""
+        txt = row.first.inner_text()
+        return "published" if "Published" in txt else "draft" if "Draft" in txt else "other"
+
+    def publish_now() -> None:
+        # Review step: publish immediately, then accept any confirm dialog.
+        page.locator("label[for=publish-date-now]").click()  # the radio itself is hidden
+        page.get_by_role("button", name="Publish").click()
+        page.wait_for_timeout(5000)
+        confirm = page.get_by_role("dialog").get_by_role("button", name="Publish")
+        if confirm.count():
+            confirm.first.click()
+        page.wait_for_timeout(10_000)
+
     with sync_playwright() as p:
         ctx = _browser(p, headless=True)
         page = ctx.new_page()
         page.set_default_timeout(60_000)
-
-        open_page(f"{show}/episodes")
-        if page.get_by_text(key).count():
-            # Could be published or a leftover draft; the Claude fallback tells them apart.
+        try:
+            st = status()
+            if st == "published":
+                return "already there"
+            if st:
+                # Leftover draft from an earlier attempt: finish it, no re-upload.
+                page.get_by_role("row").filter(has_text=key).first.get_by_text(key).click()
+                page.wait_for_timeout(6000)
+                clear_cookie_banner()
+                page.get_by_role("button", name="Next").click()
+            else:
+                # Upload -> Details -> Review, as in the web wizard.
+                open_page(f"{show}/episode/wizard")
+                clear_cookie_banner()
+                page.locator("input[type=file]").first.set_input_files(str(mp3))
+                page.locator("#title-input").wait_for(timeout=600_000)  # appears once the upload is in
+                page.locator("#title-input").fill(title)
+                page.locator("[name=description]").first.click()
+                page.keyboard.insert_text(description)
+                clear_cookie_banner()
+                page.get_by_role("button", name="Next").click()
+            publish_now()
+            st = status()
+            if st != "published":
+                page.screenshot(path=str(resolve_path(".cache/spotify_fail.png")), full_page=True)
+                raise RuntimeError(f"episode is '{st or 'missing'}' after Publish (see .cache/spotify_fail.png)")
+        finally:
             ctx.close()
-            raise RuntimeError("an episode with this title is already listed")
-
-        # Upload -> Details -> Review, as in the web wizard.
-        open_page(f"{show}/episode/wizard")
-        clear_cookie_banner()
-        page.locator("input[type=file]").first.set_input_files(str(mp3))
-        page.locator("#title-input").wait_for(timeout=600_000)  # appears once the upload is in
-        page.locator("#title-input").fill(title)
-        page.locator("[name=description]").first.click()
-        page.keyboard.insert_text(description)
-        clear_cookie_banner()
-        page.get_by_role("button", name="Next").click()
-        page.locator("label[for=publish-date-now]").click()  # the radio itself is hidden
-        page.get_by_role("button", name="Publish").click()
-        page.wait_for_timeout(10_000)
-
-        open_page(f"{show}/episodes")
-        ok = page.get_by_text(key).count() > 0
-        ctx.close()
-    if not ok:
-        raise RuntimeError("published but the episode isn't listed yet")
     return "Playwright"
 
 

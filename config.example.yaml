@@ -57,10 +57,6 @@ paths:
   work_dir: .cache/work     # transient downloaded PDFs
   state_file: state.json    # last-processed Slack timestamp
 
-drive:
-  enabled: false            # legacy: stage dropped PDFs to Google Drive for NotebookLM
-  folder_id: ""
-
 # =============================================================================
 # 3. PODCASTS (optional, on by default): reply "podcast" in a paper's thread
 #    -> two-host episode posted back to the thread. Runs on your computer.

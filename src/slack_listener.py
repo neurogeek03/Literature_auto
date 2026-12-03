@@ -19,7 +19,7 @@ from pathlib import Path
 
 import requests
 
-from . import drive, metadata, podcast, slack_post
+from . import metadata, podcast, slack_post
 from .config import CONFIG, resolve_path
 from .process_paper import process_pdf
 from .process_poster import process_image
@@ -115,27 +115,6 @@ def _react(client, channel: str, ts: str) -> None:
         pass
 
 
-def _structured_filename(result) -> str:
-    """<Author>_<Year>_<Keyword1>_<Keyword2>.pdf from metadata + node topics
-    (both already resolved by the time staging runs, after process_pdf())."""
-    import re
-
-    parts = [result.meta.citekey] + list(result.topics[:2])
-    name = re.sub(r"[^A-Za-z0-9_-]+", "_", "_".join(parts)).strip("_")
-    return f"{name}.pdf"
-
-
-def _stage_notebooklm(pdf_path: Path, result) -> str | None:
-    if not (CONFIG.get("drive") or {}).get("enabled"):
-        return None
-    try:
-        drive.stage_pdf(pdf_path, filename=_structured_filename(result))
-        return slack_post.NOTEBOOKLM_URL
-    except Exception:
-        logging.exception("NotebookLM Drive staging failed for %s", pdf_path)
-        return "STAGING_FAILED"
-
-
 # ----- the shared handler -----
 
 def handle_event(client, event: dict) -> None:
@@ -176,7 +155,12 @@ def handle_event(client, event: dict) -> None:
                 img = download_slack_file(f)
                 _run_and_reply_poster(client, channel, ts, img, prompt_text=text)
         else:
-            _handle_text(client, channel, ts, text)
+            urls = re.findall(r"https?://[^\s|>]+", text)
+            if len(urls) > 1:  # several links in one message: one paper each
+                for u in dict.fromkeys(urls):
+                    _handle_text(client, channel, ts, u)
+            else:
+                _handle_text(client, channel, ts, text)
     except Exception as e:
         # Fail safe: leave the timestamp and the reaction untouched so catchup
         # re-attempts this message. Advancing state on failure silently drops work.
@@ -202,21 +186,46 @@ def handle_event(client, event: dict) -> None:
         save_last_ts(ts)  # thread replies must not move the catch-up cursor
 
 
-def _note_from_thread(client, channel: str, thread_ts: str) -> Path | None:
-    """The paper note linked from the bot's latest result card in this thread."""
+def _notes_from_thread(client, channel: str, thread_ts: str) -> list[Path]:
+    """Paper notes linked from the bot's result cards in this thread, in order."""
     from urllib.parse import unquote
 
+    notes: list[Path] = []
     msgs = client.conversations_replies(channel=channel, ts=thread_ts).get("messages", [])
-    for m in reversed(msgs):
+    for m in msgs:
         hit = re.search(r"obsidian://open\?path=([^|>\s]+)", m.get("text") or "")
         if m.get("bot_id") and hit:
             p = Path(unquote(hit.group(1)))
-            if p.exists():
-                return p
-    return None
+            if p.exists() and p not in notes:
+                notes.append(p)
+    return notes
+
+
+def _pick_note(notes: list[Path], text: str) -> tuple[Path | None, str]:
+    """Choose one paper from the word after 'podcast': a card number ('2', '#2')
+    or an author/citekey ('Gordon', 'Gordon_2021'). Returns (note, text without
+    that word). One paper in the thread: it's the pick."""
+    # also "podcast for Gordon", "podcast on paper 2"
+    m = re.match(
+        r"\s*podcast\b[\s:,-]*(?:(?:for|on|about|of)\s+)?(?:(?:the\s+)?paper\s+)?([^\s,.;:!?]*)(.*)",
+        text, re.IGNORECASE | re.DOTALL,
+    )
+    word, rest = (m.group(1), m.group(2)) if m else ("", "")
+    num = re.fullmatch(r"#?(\d+)", word)
+    if num and not re.match(r"\s*(min|mins|minutes)\b", rest, re.IGNORECASE):
+        i = int(num.group(1))
+        if 1 <= i <= len(notes):
+            return notes[i - 1], "podcast" + rest
+    w = word.lower().strip(",.@")
+    for n in notes:
+        key = n.stem.lstrip("@").lower()
+        if w and (w == key or w == key.split("_")[0]):
+            return n, "podcast" + rest
+    return (notes[0] if len(notes) == 1 else None), text
 
 
 def _handle_podcast(client, channel: str, thread_ts: str, ts: str, text: str) -> None:
+    text = podcast.normalize(text) or text  # "Can you make a podcast?" -> "podcast"
     if not (CONFIG.get("podcast") or {}).get("enabled", True):
         slack_post.send(
             client, channel,
@@ -224,19 +233,29 @@ def _handle_podcast(client, channel: str, thread_ts: str, ts: str, text: str) ->
             thread_ts=thread_ts,
         )
         return
-    opts = podcast.parse_command(text)
     try:
-        note = _note_from_thread(client, channel, thread_ts)
+        notes = _notes_from_thread(client, channel, thread_ts)
     except Exception as e:
         slack_post.send(client, channel, f"Couldn't read this thread (`{e}`).", thread_ts=thread_ts)
         return
-    if not note:
+    if not notes:
         slack_post.send(
             client, channel,
             "I can't find a paper note in this thread. Reply `podcast` under one of my paper cards.",
             thread_ts=thread_ts,
         )
         return
+    note, text = _pick_note(notes, text)
+    if not note:
+        listing = "\n".join(f"{i}. `{n.stem}`" for i, n in enumerate(notes, 1))
+        slack_post.send(
+            client, channel,
+            f"This thread has {len(notes)} papers. Which one? Reply e.g. `podcast 2 ...` "
+            f"or `podcast {notes[1].stem.lstrip('@').split('_')[0]} ...`:\n{listing}",
+            thread_ts=thread_ts,
+        )
+        return
+    opts = podcast.parse_command(text)
 
     try:
         client.reactions_add(channel=channel, timestamp=ts, name="hourglass_flowing_sand")
@@ -268,8 +287,7 @@ def _run_and_reply(
     doi: str = "", prompt_text: str = "", arxiv_id: str = "",
 ) -> None:
     result = process_pdf(pdf, doi=doi, prompt_text=prompt_text, arxiv_id=arxiv_id)
-    nb = _stage_notebooklm(pdf, result) if result.status == "ok" else None
-    slack_post.post_result(client, channel, result, thread_ts=ts, notebooklm_link=nb)
+    slack_post.post_result(client, channel, result, thread_ts=ts)
 
 
 def _run_and_reply_poster(client, channel: str, ts: str, image: Path, prompt_text: str = "") -> None:

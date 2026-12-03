@@ -22,7 +22,7 @@ minority of papers I read deeply.
 | Note engine | Deterministic skeleton + one **headless Claude Code (Sonnet)** call for the node. |
 | Node format | **Bullets only** (5–10 key points): main findings, key innovation, notable author/lab if relevant. Plus **1–3 topic wikilinks** from the fixed vocabulary (§ Knowledge graph) emitted for the Connections block. One `paper-node` call, two outputs. |
 | Graph source | **Obsidian vault** (`/Users/marlenfaf/Desktop/UofT_PhD/literature_auto`). |
-| Podcast | **On demand from Slack.** Reply `podcast [options] [focus]` in a paper's thread: `paper-podcast` skill (headless Claude, Sonnet) writes a two-host script from the note's full text, local Kokoro voices it, MP3 posted to the thread and uploaded to Spotify for Creators (Playwright, Claude in Chrome fallback). NotebookLM Drive staging still available. |
+| Podcast | **On demand from Slack.** Reply `podcast [options] [focus]` in a paper's thread: `paper-podcast` skill (headless Claude, Sonnet) writes a two-host script from the note's full text, local Kokoro voices it, MP3 posted to the thread and uploaded to Spotify for Creators (Playwright, Claude in Chrome fallback). |
 
 ## Why Obsidian-only (storage)
 
@@ -152,8 +152,7 @@ that are primarily about the ML architecture cross-link to `methods/foundation-m
    + node + collapsed full text + related + metadata; write `@Author_Year.md`
    into the vault.
 8. **Slack reply** — card: title, authors, DOI link, code link, related links,
-   node preview, note path. If I dropped a PDF, include a NotebookLM staging
-   link (stage that one PDF to Drive) for an optional podcast.
+   node preview, note path.
 
 ### Full-text sufficiency gate (so I know when I only sent the abstract)
 
@@ -229,7 +228,6 @@ paper-pipeline/
     node.py               headless `claude -p` wrapper (Sonnet + paper-node skill)
     note_render.py        assemble the note from the template structure
     slack_post.py         build + send the reply card AND error/prompt replies
-    drive.py              (opt-in) stage a PDF to Drive for NotebookLM
     catchup.py            reconcile papers dropped while the Mac was off
     build_index.py        (re)build the vault embedding index
     config.py             load config.yaml + .env

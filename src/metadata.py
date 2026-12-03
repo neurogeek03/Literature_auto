@@ -210,7 +210,9 @@ def guess_title_from_text(text: str) -> str:
             parts.append(line)
             continue
         # Collecting the (possibly multi-line) title; stop at the byline onwards.
-        if not line or _TITLE_END_RE.search(line) or len(" ".join(parts)) > 250:
+        # A byline marks names with affiliation numbers: "Delley1,† John Coller1,".
+        byline = len(re.findall(r"[a-z]\d{1,2}\s*[,†‡*]", line)) >= 2
+        if not line or byline or _TITLE_END_RE.search(line) or len(" ".join(parts)) > 250:
             break
         parts.append(line)
     return " ".join(parts).strip()
@@ -657,9 +659,41 @@ def _resolve_by_doi(doi: str) -> PaperMeta | None:
 def _norm_title(title: str) -> str:
     """Lowercase, strip tags/punctuation, collapse whitespace — for comparison."""
     title = TAG_RE.sub(" ", title or "")
+    title = re.sub(r"[‐-―−]", " ", title)  # unicode dashes ("Single‐cell")
     title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
     title = re.sub(r"[^a-z0-9 ]+", " ", title.lower())
     return re.sub(r"\s+", " ", title).strip()
+
+
+def title_on_first_page(title: str, head_text: str) -> bool:
+    """True if most of the title's words appear near the top of the PDF.
+    No usable text or title to compare: don't block (True)."""
+    words = [w for w in _norm_title(title).split() if len(w) > 3]
+    head = set(_norm_title((head_text or "")[:6000]).split())
+    if len(words) < 3 or len(head) < 30:
+        return True
+    return sum(w in head for w in words) / len(words) >= 0.6
+
+
+def guess_authors_from_text(text: str, title: str) -> list[str]:
+    """Byline under the title on page 1, as "Last, First". Best effort, for
+    PDFs that no registry knows."""
+    if not title:
+        return []
+    flat = re.sub(r"\s+", " ", text or "")
+    i = flat.find(title[-30:])
+    if i < 0:
+        return []
+    byline = flat[i + 30:i + 30 + 1200]
+    # Stop at affiliations / contact lines.
+    byline = re.split(r"\s1\s?[A-Z][a-z]+ [A-Z]|\b(?:Corresponding|Abstract|These authors|University|Institute)\b", byline)[0]
+    names = []
+    for part in re.split(r",|\band\b|;", byline):
+        part = re.sub(r"[\d*†‡§¶#]+", " ", part).strip()
+        words = part.split()
+        if 2 <= len(words) <= 4 and all(w[0].isupper() for w in words):
+            names.append(f"{words[-1]}, {' '.join(words[:-1])}")
+    return names if len(names) <= 60 else []
 
 
 def resolve_by_title(title: str, first_author_hint: str = "") -> PaperMeta | None:
@@ -743,6 +777,9 @@ def get_metadata(
     embedded-XMP DOI, an Elsevier PII, and finally a Crossref title search.
     """
     search_text = doi_text if doi_text is not None else pdf_text
+    # Only identifiers the user gave are trusted blindly; anything found in the
+    # PDF or a registry must have its title on page 1 (see title_on_first_page).
+    explicit_doi, explicit_arxiv = bool(doi), bool(arxiv_id)
 
     meta: PaperMeta | None = None
 
@@ -763,6 +800,9 @@ def get_metadata(
         if arxiv_id:
             is_arxiv = True
             meta = fetch_arxiv(arxiv_id)
+            if meta and not explicit_arxiv and not title_on_first_page(meta.title, pdf_text):
+                # Detected id belongs to another paper: use the normal DOI route.
+                is_arxiv, meta, arxiv_id = False, None, ""
             # If the preprint was published in a journal, prefer that richer
             # record but keep the arXiv OA PDF and abs URL as fallbacks.
             if meta and meta.journal_doi:
@@ -780,7 +820,7 @@ def get_metadata(
     # on OpenAlex). Not for arXiv preprints, whose identity is the arXiv id.
     if meta is None and not is_arxiv and embedded_doi:
         resolved = _resolve_by_doi(embedded_doi)
-        if resolved:
+        if resolved and title_on_first_page(resolved.title, pdf_text):
             doi, meta = embedded_doi, resolved
 
     # Else fall back to a text-scraped DOI. Only when NOT a known arXiv preprint —
@@ -790,6 +830,11 @@ def get_metadata(
         scraped = doi or find_doi(search_text)
         if scraped:
             resolved = _resolve_by_doi(scraped)
+            # A scraped DOI whose title isn't on page 1 is a cited reference's
+            # (e.g. a tech report with no DOI of its own); a preprint-banner DOI
+            # whose registry record doesn't match keeps the DOI but not the record.
+            if resolved and not explicit_doi and not title_on_first_page(resolved.title, pdf_text):
+                resolved = None
             if resolved:
                 doi, meta = scraped, resolved
 
@@ -832,6 +877,12 @@ def get_metadata(
         meta.title = (
             title_guess or guess_title_from_text(pdf_text) or embedded_title.strip()
         )
+        # Not in any registry (e.g. a company tech report): read the byline and year.
+        if not meta.authors:
+            meta.authors = guess_authors_from_text(pdf_text, meta.title)
+        if not meta.year:
+            ym = re.search(r"\b(19[89]\d|20\d\d)\b", (pdf_text or "")[:600])
+            meta.year = ym.group(1) if ym else ""
 
     # Venue-name fallback: catch preprints that lack a typed field.
     if not meta.is_preprint and meta.venue:
