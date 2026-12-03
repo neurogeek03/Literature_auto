@@ -35,5 +35,44 @@ class CitedDoi(unittest.TestCase):
         self.assertEqual(len(names), 5)
 
 
+from unittest import mock
+
+from src import metadata as M
+
+OWN = M.PaperMeta(title=TITLE, authors=["Wang, Eric"], year="2026", doi="10.1/own")
+OTHER = M.PaperMeta(title="Gaussian error linear units for neural network activation", authors=["Hendrycks, Dan"], year="2016")
+NO_NET = {"resolve_by_title": mock.Mock(return_value=None), "find_elsevier_doi": mock.Mock(return_value="")}
+
+
+def _patch(**kw):
+    return mock.patch.multiple(M, **{**NO_NET, **kw})
+
+
+class OtherRoutes(unittest.TestCase):
+    def test_detected_arxiv_of_other_paper_is_dropped(self):
+        with _patch(fetch_arxiv=mock.Mock(return_value=OTHER), _resolve_by_doi=mock.Mock(return_value=OWN)):
+            m = M.get_metadata(pdf_text=HEAD, doi_text=HEAD + " arXiv:1606.08415 doi: 10.1/own")
+        self.assertEqual(m.title, TITLE)
+
+    def test_explicit_arxiv_is_trusted(self):
+        with _patch(fetch_arxiv=mock.Mock(return_value=OTHER)):
+            m = M.get_metadata(pdf_text=HEAD, arxiv_id="1606.08415")
+        self.assertEqual(m.title, OTHER.title)
+
+    def test_embedded_doi_of_other_paper_is_ignored(self):
+        with _patch(_resolve_by_doi=mock.Mock(return_value=OTHER)):
+            m = M.get_metadata(pdf_text=HEAD, embedded_doi="10.1/other")
+        self.assertEqual(m.title, TITLE)
+        self.assertEqual(m.citekey, "Wang_2026")
+
+    def test_preprint_banner_keeps_doi_but_not_wrong_record(self):
+        banner = "bioRxiv preprint doi: https://doi.org/10.64898/2026.06.16.732716; this version posted\n"
+        with _patch(_resolve_by_doi=mock.Mock(return_value=OTHER)):
+            m = M.get_metadata(pdf_text=banner + HEAD)
+        self.assertEqual(m.doi, "10.64898/2026.06.16.732716")
+        self.assertEqual(m.venue, "bioRxiv")
+        self.assertNotEqual(m.title, OTHER.title)
+
+
 if __name__ == "__main__":
     unittest.main()

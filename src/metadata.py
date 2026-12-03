@@ -210,7 +210,9 @@ def guess_title_from_text(text: str) -> str:
             parts.append(line)
             continue
         # Collecting the (possibly multi-line) title; stop at the byline onwards.
-        if not line or _TITLE_END_RE.search(line) or len(" ".join(parts)) > 250:
+        # A byline marks names with affiliation numbers: "Delley1,† John Coller1,".
+        byline = len(re.findall(r"[a-z]\d{1,2}\s*[,†‡*]", line)) >= 2
+        if not line or byline or _TITLE_END_RE.search(line) or len(" ".join(parts)) > 250:
             break
         parts.append(line)
     return " ".join(parts).strip()
@@ -775,6 +777,9 @@ def get_metadata(
     embedded-XMP DOI, an Elsevier PII, and finally a Crossref title search.
     """
     search_text = doi_text if doi_text is not None else pdf_text
+    # Only identifiers the user gave are trusted blindly; anything found in the
+    # PDF or a registry must have its title on page 1 (see title_on_first_page).
+    explicit_doi, explicit_arxiv = bool(doi), bool(arxiv_id)
 
     meta: PaperMeta | None = None
 
@@ -795,6 +800,9 @@ def get_metadata(
         if arxiv_id:
             is_arxiv = True
             meta = fetch_arxiv(arxiv_id)
+            if meta and not explicit_arxiv and not title_on_first_page(meta.title, pdf_text):
+                # Detected id belongs to another paper: use the normal DOI route.
+                is_arxiv, meta, arxiv_id = False, None, ""
             # If the preprint was published in a journal, prefer that richer
             # record but keep the arXiv OA PDF and abs URL as fallbacks.
             if meta and meta.journal_doi:
@@ -812,7 +820,7 @@ def get_metadata(
     # on OpenAlex). Not for arXiv preprints, whose identity is the arXiv id.
     if meta is None and not is_arxiv and embedded_doi:
         resolved = _resolve_by_doi(embedded_doi)
-        if resolved:
+        if resolved and title_on_first_page(resolved.title, pdf_text):
             doi, meta = embedded_doi, resolved
 
     # Else fall back to a text-scraped DOI. Only when NOT a known arXiv preprint —
@@ -823,8 +831,9 @@ def get_metadata(
         if scraped:
             resolved = _resolve_by_doi(scraped)
             # A scraped DOI whose title isn't on page 1 is a cited reference's
-            # (e.g. a tech report with no DOI of its own). Explicit DOIs are trusted.
-            if resolved and not doi and not title_on_first_page(resolved.title, pdf_text):
+            # (e.g. a tech report with no DOI of its own); a preprint-banner DOI
+            # whose registry record doesn't match keeps the DOI but not the record.
+            if resolved and not explicit_doi and not title_on_first_page(resolved.title, pdf_text):
                 resolved = None
             if resolved:
                 doi, meta = scraped, resolved
