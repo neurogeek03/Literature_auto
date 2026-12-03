@@ -657,9 +657,41 @@ def _resolve_by_doi(doi: str) -> PaperMeta | None:
 def _norm_title(title: str) -> str:
     """Lowercase, strip tags/punctuation, collapse whitespace — for comparison."""
     title = TAG_RE.sub(" ", title or "")
+    title = re.sub(r"[‐-―−]", " ", title)  # unicode dashes ("Single‐cell")
     title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
     title = re.sub(r"[^a-z0-9 ]+", " ", title.lower())
     return re.sub(r"\s+", " ", title).strip()
+
+
+def title_on_first_page(title: str, head_text: str) -> bool:
+    """True if most of the title's words appear near the top of the PDF.
+    No usable text or title to compare: don't block (True)."""
+    words = [w for w in _norm_title(title).split() if len(w) > 3]
+    head = set(_norm_title((head_text or "")[:6000]).split())
+    if len(words) < 3 or len(head) < 30:
+        return True
+    return sum(w in head for w in words) / len(words) >= 0.6
+
+
+def guess_authors_from_text(text: str, title: str) -> list[str]:
+    """Byline under the title on page 1, as "Last, First". Best effort, for
+    PDFs that no registry knows."""
+    if not title:
+        return []
+    flat = re.sub(r"\s+", " ", text or "")
+    i = flat.find(title[-30:])
+    if i < 0:
+        return []
+    byline = flat[i + 30:i + 30 + 1200]
+    # Stop at affiliations / contact lines.
+    byline = re.split(r"\s1\s?[A-Z][a-z]+ [A-Z]|\b(?:Corresponding|Abstract|These authors|University|Institute)\b", byline)[0]
+    names = []
+    for part in re.split(r",|\band\b|;", byline):
+        part = re.sub(r"[\d*†‡§¶#]+", " ", part).strip()
+        words = part.split()
+        if 2 <= len(words) <= 4 and all(w[0].isupper() for w in words):
+            names.append(f"{words[-1]}, {' '.join(words[:-1])}")
+    return names if len(names) <= 60 else []
 
 
 def resolve_by_title(title: str, first_author_hint: str = "") -> PaperMeta | None:
@@ -790,6 +822,10 @@ def get_metadata(
         scraped = doi or find_doi(search_text)
         if scraped:
             resolved = _resolve_by_doi(scraped)
+            # A scraped DOI whose title isn't on page 1 is a cited reference's
+            # (e.g. a tech report with no DOI of its own). Explicit DOIs are trusted.
+            if resolved and not doi and not title_on_first_page(resolved.title, pdf_text):
+                resolved = None
             if resolved:
                 doi, meta = scraped, resolved
 
@@ -832,6 +868,12 @@ def get_metadata(
         meta.title = (
             title_guess or guess_title_from_text(pdf_text) or embedded_title.strip()
         )
+        # Not in any registry (e.g. a company tech report): read the byline and year.
+        if not meta.authors:
+            meta.authors = guess_authors_from_text(pdf_text, meta.title)
+        if not meta.year:
+            ym = re.search(r"\b(19[89]\d|20\d\d)\b", (pdf_text or "")[:600])
+            meta.year = ym.group(1) if ym else ""
 
     # Venue-name fallback: catch preprints that lack a typed field.
     if not meta.is_preprint and meta.venue:
