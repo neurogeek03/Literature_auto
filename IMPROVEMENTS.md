@@ -174,6 +174,14 @@ yet implemented.
 
 Recorded 2026-08-06.
 
+**Status 2026-12-02:** layout fix + cleanup pass DONE (still on pymupdf4llm). Full text is
+now a collapsed `> [!note]- Full text` callout with references in a separate
+`> [!quote]- References` callout; `fulltext.clean_markdown` drops figure-text dumps, running
+headers/footers, page numbers and junk headings and re-levels headings. Metadata/DOI
+detection still reads the raw conversion. Existing notes converted with
+`scripts/reformat_fulltext.py`. **Converter swap to OpenDataLoader is still open**; the
+cleanup pass can run on its output too.
+
 **Idea:** The full text saved in the Obsidian note is currently hard to read. Two
 independent causes, both to be fixed:
 1. **Converter quality.** `fulltext.to_markdown()` is raw `pymupdf4llm`, which produces

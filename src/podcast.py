@@ -82,14 +82,16 @@ def read_note(path: Path) -> dict:
         m = re.search(pat, text, re.MULTILINE)
         return m.group(1).strip() if m else ""
 
-    full = re.search(r"<summary>Full text.*?</summary>\s*(.*)</details>", text, re.DOTALL)
+    from .fulltext import clean_markdown, read_from_note
+
+    full = clean_markdown(read_from_note(text))[0]  # body only, no references
     return {
         "citekey": field(r"^citekey:\s*(.+)$") or path.stem.lstrip("@"),
         "doi": field(r"^doi:\s*(.+)$"),
         "year": field(r"^year:\s*(.+)$"),
         "title": field(r"\*\*Title\*\*::\s*(.+)$"),
         "authors": field(r"\*\*Authors\*\*::\s*(.+)$"),
-        "fulltext": full.group(1).strip() if full else "",
+        "fulltext": full,
     }
 
 

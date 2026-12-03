@@ -68,7 +68,7 @@ def _update_published_note(existing, meta, ft, wc, min_words, focus_hint, conf_s
                 exclude_citekey=meta.citekey,
                 exclude_also={old_ck},
             )
-            node = run_node(ft, valid_topics(), focus_hint=focus_hint)
+            node = run_node(fulltext.clean_markdown(ft, meta.title)[0], valid_topics(), focus_hint=focus_hint)
             if not node.ok and not node.bullets:
                 node = NodeResult(bullets="", topics=node.topics, error=node.error)
             path = note_render.update_published(
@@ -198,7 +198,7 @@ def process_pdf(
             _related_query(meta, ft), exclude_citekey=meta.citekey
         )
 
-        node = run_node(ft, valid_topics(), focus_hint=focus_hint)
+        node = run_node(fulltext.clean_markdown(ft, meta.title)[0], valid_topics(), focus_hint=focus_hint)
         if not node.ok and not node.bullets:
             node = NodeResult(bullets="", topics=node.topics, error=node.error)
 

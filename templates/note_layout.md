@@ -38,9 +38,4 @@ doi: {{DOI}}
 > **DOI**:: {{DOI}}
 
 # Full text
-<details>
-<summary>Full text (Markdown)</summary>
-
 {{FULLTEXT}}
-
-</details>

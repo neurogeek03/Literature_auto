@@ -88,7 +88,9 @@ forever.
 1. Slack drop (PDF or DOI) in the private channel → download / read DOI.
 2. `metadata.py`: DOI → Crossref/OpenAlex (title/authors/year/venue/abstract);
    citekey `Author_Year`; if DOI-only, try an OA PDF (OpenAlex/Unpaywall).
-3. `fulltext.py`: `pymupdf4llm` → Markdown, stored collapsed in the note. Then
+3. `fulltext.py`: `pymupdf4llm` → Markdown (raw text feeds metadata); the note gets
+   `clean_markdown` output in a collapsed `[!note]-` callout, references in a separate
+   `[!quote]-` callout (`scripts/reformat_fulltext.py` migrates old notes). Then
    the **sufficiency gate**: if extracted body < `min_fulltext_words`, STOP —
    write no note, post the friendly "send the full paper" reply instead.
 4. `codelinks.py`: regex GitHub/GitLab/Zenodo / "code available" → Code line.

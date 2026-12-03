@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from . import fulltext
 from .config import ROOT, notes_dir
 from .metadata import PaperMeta
 from .node import NodeResult
@@ -69,7 +70,7 @@ def render(
         "ABSTRACT": _one_line(meta.abstract) or "(no abstract available)",
         "AUTHORS": _authors_line(meta.authors),
         "VENUE": _one_line(meta.venue),
-        "FULLTEXT": fulltext_md.strip(),
+        "FULLTEXT": fulltext.note_section(fulltext_md, meta.title),
         "PUB_TYPE": pub_type,
         "TAGS": tags,
     }
