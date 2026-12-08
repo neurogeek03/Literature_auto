@@ -2,6 +2,11 @@
 Single place every outcome surfaces, so nothing is a silent no-op."""
 from __future__ import annotations
 
+import logging
+import time
+
+from slack_sdk.errors import SlackApiError
+
 from .process_paper import Result
 from .process_poster import PosterProcResult
 
@@ -75,9 +80,32 @@ def send(client, channel: str, text: str, thread_ts: str | None = None) -> None:
     )
 
 
-def upload_file(client, channel: str, path, title: str, thread_ts: str | None = None) -> None:
-    # Needs the files:write bot scope.
-    client.files_upload_v2(channel=channel, file=str(path), title=title, thread_ts=thread_ts)
+UPLOAD_TIMEOUT = 600  # seconds per request; WebClient's default 30 is too short for a podcast MP3
+
+
+def upload_file(
+    client, channel: str, path, title: str, thread_ts: str | None = None,
+    attempts: int = 3, wait: float = 10,
+) -> None:
+    """Post a file. Needs the files:write bot scope. The client's timeout also
+    bounds the file transfer itself, so raise it for the upload and retry on
+    network errors."""
+    old = getattr(client, "timeout", None)
+    client.timeout = max(old or 0, UPLOAD_TIMEOUT)
+    try:
+        for i in range(attempts):
+            try:
+                client.files_upload_v2(channel=channel, file=str(path), title=title, thread_ts=thread_ts)
+                return
+            except SlackApiError:
+                raise  # Slack answered and said no (scope, channel): retrying won't help
+            except Exception as e:
+                if i == attempts - 1:
+                    raise
+                logging.warning("Slack upload attempt %d failed (%s), retrying", i + 1, e)
+                time.sleep(wait)
+    finally:
+        client.timeout = old
 
 
 def post_result(
