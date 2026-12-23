@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 
 import fitz  # PyMuPDF
@@ -36,7 +37,7 @@ _REF_HEAD_RE = re.compile(
 _REF_LINE_RE = re.compile(r"^(?:- )?\[?(\d{1,3})[.\]]\s+[A-Z][\w'’-]+(?: [a-z]{1,3})?(?:[ -][A-Z][\w'’-]+)*,\s+[A-Z].*\((?:19|20)\d\d\)")
 # Top-level section names (letters only, lower case).
 _SECTIONS = {
-    "abstract", "summary", "graphical abstract", "highlights", "in brief", "introduction",
+    "abstract", "main", "main text", "summary", "graphical abstract", "highlights", "in brief", "introduction",
     "background", "results", "results and discussion", "discussion", "conclusion",
     "conclusions", "methods", "materials and methods", "methods summary",
     "materials and methods summary", "starmethods", "star methods", "online methods",
@@ -57,6 +58,66 @@ def _heading_text(s: str) -> str:
     return re.sub(r"[*_]+", "", s).strip()
 
 
+# ----- bioRxiv / medRxiv: margin line numbers and per-page banner -----
+
+_PREPRINT_BANNER_RE = re.compile(r"(?im)^.*\b(?:bio|med)Rxiv preprint doi:.*$\n?")
+# A number that could be a margin line number: at a line start (after an optional
+# bullet or heading mark) or mid-line after a space, and followed by more text.
+_LINENO_RE = re.compile(r"(?:(?<=^)|(?<=\s))(\d{1,4})(?=\s+[^\s%°.,;:)])", re.M)
+_MAX_GAP = 10     # numbered lines the converter drops (blank, figure, table lines)
+_MIN_CHAIN = 20   # fewer rising numbers than this is not a line-numbered paper
+
+
+def is_preprint_server_text(md: str) -> bool:
+    return bool(re.search(r"(?i)\b(?:bio|med)Rxiv preprint doi:", md or ""))
+
+
+def strip_line_numbers(md: str) -> str:
+    """Remove the running line numbers bioRxiv/medRxiv stamp in the margin.
+
+    The numbers rise through the whole paper (1, 2, 4, 5 ... 103), some dropped by
+    the converter. Candidates are every number that starts a line or follows a space;
+    the longest rising chain (steps of 1..10) is the line numbers, so real numbers
+    in the text (4.5-fold, 14C, citation ranges, years) are left alone."""
+    md = _PREPRINT_BANNER_RE.sub("", md)
+    lines = md.split("\n")
+    cands = []  # (line index, start, end, value, at line start)
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith(("|", ">")):
+            continue
+        lead = re.match(r"(?:- |#{1,6}\s+)?", line).end()
+        for m in _LINENO_RE.finditer(line):
+            at_start = m.start() == lead
+            if m.start() > 0 and not at_start and line[m.start() - 1] != " ":
+                continue
+            cands.append((i, m.start(), m.end(), int(m.group(1)), at_start))
+    n = len(cands)
+    score, prev = [0.0] * n, [-1] * n
+    for k in range(n):
+        score[k] = 1.0 + (0.01 if cands[k][4] else 0.0)
+        for j in range(k):
+            if 1 <= cands[k][3] - cands[j][3] <= _MAX_GAP and score[j] + 1 > score[k]:
+                score[k], prev[k] = score[j] + 1 + (0.01 if cands[k][4] else 0.0), j
+    if not n:
+        return md
+    end = max(range(n), key=score.__getitem__)
+    chain = []
+    while end != -1:
+        chain.append(end)
+        end = prev[end]
+    if len(chain) < _MIN_CHAIN:
+        return md
+    for k in sorted(chain, reverse=True):
+        i, a, b, _, at_start = cands[k]
+        line = lines[i]
+        tail = line[b:].lstrip(" ")
+        head = line[:a]
+        if at_start and head.strip() in ("-",):
+            head = ""  # "- 12 text" was a bullet only because of the number
+        lines[i] = head + tail
+    return "\n".join(lines)
+
+
 def clean_markdown(md: str, title: str = "") -> tuple[str, str]:
     """Raw pymupdf4llm output -> (readable body, reference list).
 
@@ -64,6 +125,8 @@ def clean_markdown(md: str, title: str = "") -> tuple[str, str]:
     headings ("Article", figure panel labels) and stray <br>; re-levels headings
     (numbered "2.1" -> ###) and moves reference lists out of the body."""
     md = _PICTURE_RE.sub("", md or "")
+    if is_preprint_server_text(md):
+        md = strip_line_numbers(md)
     lines = md.splitlines()
 
     # Running headers/footers: the same short line on many pages (page numbers vary).
@@ -124,37 +187,149 @@ def clean_markdown(md: str, title: str = "") -> tuple[str, str]:
         else:
             out.append(x)
 
-    def tidy(ls: list[str]) -> str:
-        return re.sub(r"\n{3,}", "\n\n", "\n".join(ls)).strip()
+    def tidy(text: str) -> str:
+        return re.sub(r"\n{3,}", "\n\n", text).strip()
 
-    return tidy(out), tidy([r for r in refs if r.strip()])
+    body = tidy(_fix_tables(_fix_text("\n".join(out))))
+    return body, tidy(_fix_text("\n".join(r for r in refs if r.strip())))
 
 
-def callout(kind: str, label: str, text: str) -> str:
-    """Collapsed Obsidian callout. Obsidian renders Markdown inside it (unlike <details>)."""
-    lines = [f"> [!{kind}]- {label}"]
-    lines += [f"> {line}" if line.strip() else ">" for line in text.splitlines()]
-    return "\n".join(lines)
+# Words whose fi/ff/fl ligature the PDF dropped ("signifcant"). Matched at a word
+# start; capitalised too, except "ofer" (a first name).
+_LIGATURES = {
+    "signifcan": "significan", "insignifcan": "insignifican", "specifc": "specific",
+    "efect": "effect", "efcien": "efficien", "efcac": "efficac", "afect": "affect",
+    "diferen": "differen", "difer": "differ", "flter": "filter", "unflter": "unfilter",
+    "frst": "first", "identifed": "identified", "identifes": "identifies",
+    "classifc": "classific", "profl": "profil", "defne": "define", "defni": "defini",
+    "fnd": "find", "fnal": "final", "fgure": "figure", "ofer": "offer", "sufcien": "sufficien",
+    "infammat": "inflammat", "fuorescen": "fluorescen", "confrm": "confirm",
+    "modifc": "modific", "modifed": "modified", "beneft": "benefit", "amplifed": "amplified",
+    "amplifc": "amplific", "workfow": "workflow", "quantifed": "quantified",
+    "quantifc": "quantific", "verifed": "verified", "magnifc": "magnific", "fxed": "fixed",
+    "confict": "conflict", "infuen": "influen", "refect": "reflect", "fuid": "fluid",
+}
+_LIGATURES.update({k.capitalize(): v.capitalize() for k, v in list(_LIGATURES.items()) if k != "ofer"})
+_LIGATURE_RE = re.compile(r"\b(" + "|".join(sorted(_LIGATURES, key=len, reverse=True)) + r")")
+
+
+def _fix_text(text: str) -> str:
+    text = re.sub("[ﬀ-ﬆ]", lambda m: unicodedata.normalize("NFKC", m.group(0)), text)
+    text = _LIGATURE_RE.sub(lambda m: _LIGATURES[m.group(1)], text)
+    # Math set in italics comes out as "_≥_4_._2": unwrap single symbols.
+    text = re.sub(r"_([.,±≥≤<>=×−+~])_", r"\1", text)
+    return re.sub(r"(?<=[±≥≤<>=])_(?=[\d.])", "", text)
+
+
+def _is_figure_table(rows: list[str]) -> bool:
+    """A figure read as a grid: several cells that are stacks of numbers."""
+    stacks = 0
+    for cell in "|".join(rows).split("|"):
+        parts = cell.split("<br>")
+        nums = re.findall(r"-?\d*\.\d+|\d+", cell)
+        if len(parts) >= 3 and len(nums) >= 6:
+            stacks += 1
+    return stacks >= 3
+
+
+def _fix_tables(text: str) -> str:
+    lines, out, i = text.split("\n"), [], 0
+    while i < len(lines):
+        if not lines[i].startswith("|"):
+            out.append(lines[i])
+            i += 1
+            continue
+        j = i
+        while j < len(lines) and lines[j].startswith("|"):
+            j += 1
+        rows = lines[i:j]
+        i = j
+        if len(rows) < 2 or not re.fullmatch(r"\|[\s:|-]+\|?", rows[1].strip()):
+            # Not a table (no header separator): margin line numbers, stamps.
+            out += [s for s in (r.strip("| ").strip() for r in rows) if s and not s.isdigit()]
+            continue
+        if _is_figure_table(rows):
+            continue  # its caption stays in the text
+        width = _cells(rows[1]) if len(rows) > 1 else 0
+        for row in rows:
+            row = re.sub(r"\s*<br>\s*", " ", row.replace("-<br>", "-"))
+            out.append(_escape_math_pipes(row, width))
+    return "\n".join(out)
+
+
+def _cells(row: str) -> int:
+    return len(re.findall(r"(?<!\\)\|", row))
+
+
+def _escape_math_pipes(row: str, width: int) -> str:
+    """A row with more borders than the header has math pipes (|LFC|) in it:
+    escape underscore-adjacent pipes until the count fits. Valid rows are untouched."""
+    while width and _cells(row) > width:
+        inner = row[1:-1]
+        m = (re.search(r"(?<=_)\|(?=_)", inner) or re.search(r"(?<=_)\|(?= )", inner)
+             or re.search(r"(?<=_)(?<!\\)\||(?<!\\)\|(?=_)", inner))
+        if not m:
+            break
+        k = m.start() + 1
+        row = row[:k] + "\\|" + row[k + 1:]
+    return re.sub(r"_(?=\\\|)|(?<=\\\|)_", "", row)
+
+
+REFS_HEADING = "## References"
+
+
+def _uncallout(block: str) -> str:
+    return "\n".join(re.sub(r"^> ?", "", line) for line in block.splitlines()).strip()
+
+
+def split_note(note_text: str) -> tuple[str, str, bool]:
+    """(body, references, already_clean) from a note's full-text section, in any
+    format: the old <details> block (raw), callouts, or plain headings."""
+    old = re.search(r"<summary>Full text.*?</summary>\s*(.*)</details>", note_text, re.S)
+    if old:
+        return old.group(1).strip(), "", False
+    m = re.search(r"^> \[!note\]- Full text\n((?:>.*\n?)*)", note_text, re.M)
+    if m:
+        r = re.search(r"^> \[!quote\]- References\n((?:>.*\n?)*)", note_text, re.M)
+        return _uncallout(m.group(1)), _uncallout(r.group(1)) if r else "", True
+    m = re.search(r"^# Full text\n(.*)", note_text, re.M | re.S)
+    if not m:
+        return "", "", True
+    body, _, refs = m.group(1).rpartition("\n" + REFS_HEADING + "\n")
+    if not body:  # no references section
+        body, refs = refs, ""
+    return body.strip(), refs.strip(), True
 
 
 def read_from_note(note_text: str) -> str:
-    """The full text stored in a note, in the old <details> or the callout format."""
-    old = re.search(r"<summary>Full text.*?</summary>\s*(.*)</details>", note_text, re.S)
-    if old:
-        return old.group(1).strip()
-    m = re.search(r"^> \[!note\]- Full text\n((?:>.*\n?)*)", note_text, re.M)
-    if not m:
-        return ""
-    return "\n".join(re.sub(r"^> ?", "", line) for line in m.group(1).splitlines()).strip()
+    """The paper body stored in a note (no references)."""
+    return split_note(note_text)[0]
+
+
+def section(body: str, refs: str) -> str:
+    """The note's full-text section: plain Markdown, so every heading folds in Obsidian."""
+    return body + (f"\n\n{REFS_HEADING}\n\n{refs}" if refs else "")
 
 
 def note_section(raw_md: str, title: str = "") -> str:
-    """The note's full-text section: body callout + references callout."""
-    body, refs = clean_markdown(raw_md, title)
-    out = callout("note", "Full text", body)
-    if refs:
-        out += "\n\n" + callout("quote", "References", refs)
-    return out
+    return section(*clean_markdown(raw_md, title))
+
+
+def guess_abstract(body: str) -> str:
+    """Abstract from the cleaned body when no registry has one: the text under an
+    Abstract/Summary heading, else the longest paragraph before the first heading."""
+    m = re.search(r"^#+ (?:abstract|summary)\s*\n(.*?)(?=^#)", body, re.I | re.M | re.S)
+    if m:
+        paras = [m.group(1)]
+    else:
+        paras = re.split(r"\n\s*\n", re.split(r"^#", body, maxsplit=1, flags=re.M)[0])
+    paras = [p for p in paras if not p.lstrip().startswith((">", "|"))]
+    best = max(paras, key=lambda p: len(p.split()), default="")
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>|[*_]{1,2}", "", best)).strip()
+    text = re.sub(r"^(?:abstract|summary)[\s:.-]+", "", text, flags=re.I)
+    # Must read like an abstract: a sentence start and a sensible length.
+    ok = 60 <= len(text.split()) <= 600 and text[:1].isupper()
+    return text if ok else ""
 
 
 def word_count(text: str) -> int:

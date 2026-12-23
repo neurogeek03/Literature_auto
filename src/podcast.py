@@ -82,9 +82,10 @@ def read_note(path: Path) -> dict:
         m = re.search(pat, text, re.MULTILINE)
         return m.group(1).strip() if m else ""
 
-    from .fulltext import clean_markdown, read_from_note
+    from .fulltext import clean_markdown, split_note
 
-    full = clean_markdown(read_from_note(text))[0]  # body only, no references
+    body, _, clean = split_note(text)
+    full = body if clean else clean_markdown(body)[0]  # body only, no references
     return {
         "citekey": field(r"^citekey:\s*(.+)$") or path.stem.lstrip("@"),
         "doi": field(r"^doi:\s*(.+)$"),
