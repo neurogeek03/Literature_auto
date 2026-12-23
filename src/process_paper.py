@@ -154,6 +154,8 @@ def process_pdf(
 
     wc = fulltext.word_count(ft)
     min_words = int(CONFIG["fulltext"]["min_words"])
+    if not meta.abstract:  # e.g. a company report that no registry knows
+        meta.abstract = fulltext.guess_abstract(fulltext.clean_markdown(ft, meta.title)[0])
 
     # 2b. Preprint -> published? If this published paper links back to a preprint
     # we already have a note for, update that note in place (rename + backlink

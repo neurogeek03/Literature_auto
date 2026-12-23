@@ -30,7 +30,8 @@ def resolve_path(p: str | os.PathLike) -> Path:
 
 def load_config() -> dict:
     _load_env(ROOT / ".env")
-    cfg_path = ROOT / "config.yaml"
+    # LITAUTO_CONFIG points at another config (e.g. the KCNI lab vault)
+    cfg_path = Path(os.environ.get("LITAUTO_CONFIG") or ROOT / "config.yaml")
     if not cfg_path.exists():
         cfg_path = ROOT / "config.example.yaml"
     cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
