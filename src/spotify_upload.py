@@ -49,6 +49,20 @@ def login() -> None:
         ctx.close()
 
 
+def _goto(page, url: str, attempts: int = 3) -> None:
+    """Open a page without waiting for the full `load` event (the app keeps
+    loading assets long after it is usable) and retry on a slow network."""
+    for i in range(attempts):
+        try:
+            page.goto(url, wait_until="domcontentloaded")
+            return
+        except Exception as e:
+            if i == attempts - 1:
+                raise
+            logging.warning("opening %s failed (attempt %d): %s", url, i + 1, str(e).splitlines()[0])
+            page.wait_for_timeout(5000)
+
+
 def _playwright_upload(mp3: Path, title: str, description: str) -> str:
     from playwright.sync_api import sync_playwright
 
@@ -56,7 +70,7 @@ def _playwright_upload(mp3: Path, title: str, description: str) -> str:
     key = title[:60]  # the episode list may cut long titles
 
     def open_page(url: str) -> None:
-        page.goto(url)
+        _goto(page, url)
         page.wait_for_timeout(6000)  # the app never goes network-idle
         if "login" in page.url or "accounts.spotify.com" in page.url:
             raise LoginExpired("Spotify login expired; run `python -m src.spotify_upload --login`")
